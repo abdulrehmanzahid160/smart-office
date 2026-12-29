@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Smart Office</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23ffc72c'/><rect x='6' y='9' width='20' height='14' rx='5' fill='%2310212b'/><rect x='11' y='13' width='3' height='6' rx='1.5' fill='%237df3ff'/><rect x='18' y='13' width='3' height='6' rx='1.5' fill='%237df3ff'/></svg>">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{"imports": {"three": "./lib/three.module.js"}}</script>
+</head>
+<body>
+<header>
+  <button class="brand" data-page="home">Smart Office</button>
+  <nav id="nav"></nav>
+  <button id="sound" class="plain" aria-pressed="true">Sound on</button>
+</header>
+<main>
+  <section id="stage">
+    <div id="hero"></div>
+    <div id="tags"></div>
+    <div id="bubble" hidden></div>
+    <div id="tip" hidden></div>
+    <div id="dock"></div>
+    <div id="bar" hidden>
+      <button id="pause">Pause</button>
+      <div class="seg" id="speeds"><button data-v="1" class="on">1x</button><button data-v="2">2x</button><button data-v="4">4x</button></div>
+      <button id="skip">Skip</button>
+    </div>
+    <p id="loading">Loading the office...</p>
+  </section>
+  <aside id="panel"></aside>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>
