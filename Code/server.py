@@ -35,7 +35,8 @@ EXTRA_RULES = [("before", "E", "D"), ("not_at", "A", 9), ("until", "C", 9)]
 
 def start(_):
     return {"office": Office().to_dict(), "rooms": ROOMS, "peas": PEAS, "shared": SHARED_DATA,
-            "team": TEAM, "slots": t4.SLOTS, "game": [t5.START[0], sorted(t5.START[1])], "deliveries": t4.DELIVERIES,
+            "team": TEAM, "slots": t4.SLOTS, "deliveries": t4.DELIVERIES,
+            "game": {"pos": t5.START[0], "dirt": sorted(t5.START[1]), "rounds": t5.ROUNDS, "limit": t5.LIMIT},
             "rules": [{"rule": r, "text": t4.rule_text(r)} for r in t4.RULES],
             "big": {"room_type": ROOMS, "room_size": t6b.SIZES, "weather": t6b.WEATHER,
                     "day": t6b.DAYS, "meeting": ["no", "yes"]},
@@ -82,8 +83,10 @@ def game(q):
     cleaner = q["turn"] == "cleaner"
     move, _, slow = t5.choose(state, depth, cleaner, pruning=False)
     same, _, fast = t5.choose(state, depth, cleaner, pruning=True)
-    return {"move": move, "same": move == same, "minimax": slow, "alphabeta": fast,
-            "scores": t5.move_scores(state, depth) if cleaner else []}
+    answer = {"move": move, "same": move == same, "minimax": slow, "alphabeta": fast}
+    if cleaner:                         # what the robot was thinking, for the picture
+        answer.update(options=t5.think(state)["options"], plan=t5.best_line(state))
+    return answer
 
 
 def predict(q):
@@ -138,6 +141,7 @@ ACTIONS = {
     "clean_many": lambda q: t2.compare_many(),
     "deliver_many": lambda q: t3.compare_many(),
     "depths": lambda q: t5.compare_depths(),
+    "many_games": lambda q: t5.compare_players(),
     "sharing": lambda q: full_day.does_sharing_help(),
 }
 

@@ -370,44 +370,134 @@ const pages = {
 
   // ------------------------------------------------------------ task 5
   async game() {
-    panel('Beat the cleaner', 'Task 5', `<p class="big">You are the mess maker. Click a clean square to throw dirt. The robot looks 4 moves ahead and answers.</p>
+    const G = info.game, NAMES = 'ABCDE';
+    panel('Can you beat the robot?', 'Task 5', `<ol class="steps rules"><li>You are the purple mess maker. Click a clean square to throw dirt.</li><li>Then the robot moves one square, or cleans the square it is on.</li><li>After ${G.rounds} rounds we count. With <b>${G.limit} or more</b> dirty squares you win. With fewer, the robot wins.</li></ol>
       <div class="row"><button class="go" id="start" disabled>New game</button><button class="btn" id="auto">Let the computer throw</button></div>
-      <div id="nodes"></div><div><h3>Why this move?</h3><ul class="log" id="log"></ul></div>
-      <div><h3>Nodes visited, by moves ahead</h3><p id="key"></p><svg class="line" id="lines"></svg></div>`);
-    const m = stage.add(new OfficeModel(stage, { n: 3, accent: C.blue })); new Robot(m, info.game[0]); new Monster(m);
-    m.tall = 1.2; stage.top = .78; stage.low = .8; stage.arrange(.45);
+      <label class="check"><input type="checkbox" id="explain"> Explain every move step by step</label>
+      <div><h3>What the robot is thinking</h3><svg class="tree" id="tree"></svg><p class="legend"><span><i class="yes"></i>your reply, checked</span><span><i></i>skipped by Alpha-Beta</span></p></div>
+      <div id="nodes"></div>
+      <div><h3>Does thinking ahead help?</h3><button class="btn" id="many">Test 200 games</button><div id="result" style="margin-top:12px"></div></div>
+      <div><h3>Positions checked, by moves ahead</h3><p id="key"></p><svg class="line" id="lines"></svg></div>`);
+    const m = stage.add(new OfficeModel(stage, { n: 3, accent: C.blue })); new Robot(m, G.pos); new Monster(m);
+    m.tall = 1.2; stage.top = .66; stage.low = .64; stage.arrange(.45); m.load({ dirt: G.dirt });
+    $('#tags').className = 'game'; $('#tags').innerHTML = '<div id="score"></div><div id="turn"></div>';
+    $('#dock').innerHTML = '<div class="say"><p id="say"></p><button class="go" id="next" hidden>Next</button></div>';
     ask('depths').then(rows => { if (page === 'game') lineChart(rows.map(q => q.depth), [['Minimax', rows.map(q => q.minimax), C.orange], ['Alpha-Beta', rows.map(q => q.alphabeta), C.blue]], { high: 8000, step: 2000, text: v => v.toLocaleString(), end: 'at 6 moves' }); }).catch(() => {});
-    let pos, dirt, round, total, busy, auto = false; const depth = 4;
-    let put = tags(['dirty squares'], true);
-    const show = () => { put[0](dirt.length); $('#tags').querySelector('.tag').lastChild.textContent = round > 10 ? 'dirty squares at the end' : `dirty squares, round ${round} of 10`; };
-    const cleaner = async () => {
-      busy = true; m.unmark();
-      const r = await get('game', { pos, dirt, depth, turn: 'cleaner' }), [kind, cell] = r.move;
-      total[0] += r.minimax; total[1] += r.alphabeta;
-      for (const [[k, c], v] of r.scores) { const best = same(c, cell) && k === kind; m.paint(c, best ? '#ffe08a' : null); m.tag(c, v, best ? '#0b6e55' : C.ink, k === 'clean' ? 1.75 : .75, .62); }
-      const words = kind === 'clean' ? 'I clean this square' : 'I move';
-      log(`Round ${round}: ${kind === 'clean' ? 'clean' : `move to row ${cell[0] + 1}, column ${cell[1] + 1}`}. Scores: ${r.scores.map(s => s[1]).join(', ')}. The highest is best.`);
-      $('#nodes').innerHTML = `<h3>Nodes visited in this game</h3>${bars([['Minimax', total[0], C.orange], ['Alpha-Beta', total[1], C.blue]])}<p class="small" style="margin-top:10px">${r.same ? 'Both chose the same move.' : 'They chose different moves.'}</p>`;
-      await stage.wait(1.5); m.unmark();
-      talk(m, `${words}. My best score is ${Math.max(...r.scores.map(s => s[1]))}.`);
-      if (kind === 'clean') { await m.robot.clean(cell); dirt = dirt.filter(c => !same(c, cell)); } else { await m.robot.move(cell, .4); pos = cell; }
-      show(); await stage.wait(.6); talk(null); busy = false;
+
+    let pos = G.pos, dirt = copy(G.dirt), round = 1, total = [0, 0], busy = true, auto = false, goOn = null;
+    const you = () => auto ? 'the mess maker' : 'you', your = () => auto ? 'the mess maker’s' : 'your';
+    const turn = (who, text) => { $('#turn').className = who; $('#turn').textContent = text; };
+    const score = () => {
+      $('#score').innerHTML = `<b>${dirt.length}</b> of 9 squares dirty<div class="pips">${Array.from({ length: 9 }, (_, i) => `<i class="${i < dirt.length ? 'on' : ''} ${i >= G.limit - 1 ? 'goal' : ''}"></i>`).join('')}</div><small>Round ${Math.min(round, G.rounds)} of ${G.rounds}. ${auto ? 'The mess maker wins' : 'You win'} at ${G.limit}.</small>`;
     };
+    /** Show one sentence. In explain mode we wait for the Next button. */
+    const say = async (text, sec) => {
+      $('#say').textContent = text;
+      if (!$('#explain').checked) return stage.wait(sec * (round === 1 ? 1 : .65));
+      $('#next').hidden = false;
+      await stage.guard(new Promise(done => { goOn = done; }));
+      $('#next').hidden = true;
+    };
+    $('#next').onclick = () => goOn?.();
+    $('#explain').onchange = e => { if (!e.target.checked) goOn?.(); };
+
+    /** The tree: the robot's choices, and below them the replies of the mess maker. */
+    const drawTree = (options, best) => {
+      const svg = $('#tree'), W = svg.clientWidth, count = options.reduce((a, o) => a + o.replies.length, 0), gap = (W - 12) / count;
+      let at = 6; const lines = [], dots = [], heads = [];
+      options.forEach((o, i) => {
+        const x = at + gap * o.replies.length / 2, pick = i === best ? ' pick' : '';
+        lines.push(`<path class="a${pick}" d="M${W / 2} 34 L${x} 74"/>`);
+        o.replies.forEach((r, j) => {
+          const a = at + gap * (j + .5), y = j % 2 ? 190 : 174, c = r.skipped ? 'skip' : 'seen', d = `style="--d:${(i * 5 + j) * 22}ms"`;
+          lines.push(`<path class="b ${c}" ${d} d="M${x} 118 L${a} ${y}"/>`);
+          dots.push(`<circle class="${c}" ${d} cx="${a}" cy="${y}" r="${Math.min(5, gap * .46)}"><title>${r.skipped ? 'Skipped' : r.positions + ' positions checked'}</title></circle>`);
+        });
+        heads.push(`<g class="head${pick}"><rect x="${x - 23}" y="74" width="46" height="44" rx="11"/><text x="${x}" y="93" class="n">${NAMES[i]}</text><text x="${x}" y="110" class="d">${o.dirty} dirty</text></g>`);
+        at += gap * o.replies.length;
+      });
+      svg.setAttribute('class', 'tree'); svg.innerHTML = `${lines.join('')}${dots.join('')}${heads.join('')}<rect class="root" x="${W / 2 - 34}" y="6" width="68" height="28" rx="14"/><text class="root" x="${W / 2}" y="25">Robot</text>`;
+    };
+    const step = n => { for (let i = 1; i <= n; i++) $('#tree').classList.add('s' + i); };
+
+    const cleaner = async () => {
+      busy = true; m.unmark(); turn('robot', 'The robot is thinking');
+      const r = await get('game', { pos, dirt, depth: 4, turn: 'cleaner' }), [kind, cell] = r.move, list = r.options;
+      const best = list.findIndex(o => o.move[0] === kind && same(o.move[1], cell)), me = list[best], name = NAMES[best];
+      drawTree(list, best); total[0] += r.minimax; total[1] += r.alphabeta;
+      // 1. the choices
+      let pins = []; const high = o => o.move[0] === 'clean' ? 1.75 : 1.3;
+      const label = (text, color) => { pins.forEach(p => m.group.remove(p)); pins = list.map((o, i) => m.tag(o.move[1], text(o, i), color(i), high(o), .46)); };
+      for (const o of list) if (o.move[0] === 'move') m.ghost(o.move[1]);
+      label((_, i) => NAMES[i], () => C.ink); step(1);
+      const clean = list.findIndex(o => o.move[0] === 'clean');
+      await say(`The robot has ${list.length} choices. ${clean < 0 ? 'It can move to any of these squares.' : `${NAMES[clean]} is to clean here. The others are moves.`}`, 1.3);
+      // 2. looking ahead
+      step(2);
+      await say(`For each choice it looks 4 moves ahead: its move, ${your()} throw, its next move, ${your()} next throw.`, 1.9);
+      // 3. Alpha-Beta
+      const skipped = list.reduce((a, o) => a + o.replies.filter(q => q.skipped).length, 0);
+      step(3);
+      $('#nodes').innerHTML = `<h3>Positions checked for this move</h3>${bars([['Minimax', r.minimax, C.orange], ['Alpha-Beta', r.alphabeta, C.blue]])}<p class="small" style="margin-top:10px">${r.same ? 'Both choose the same move.' : 'They choose different moves.'} Whole game so far: ${total[0].toLocaleString()} and ${total[1].toLocaleString()}.</p>`;
+      if (skipped) await say(`It skips the ${skipped} grey replies. Those choices cannot beat the best one so far, so checking more is a waste.`, 1.6);
+      // 4. the result of every choice
+      step(4); label((o, i) => `${NAMES[i]}: ${o.dirty} dirty`, i => i === best ? '#0b6e55' : C.ink); m.paint(cell, '#8fe0c4');
+      const equal = list.filter(o => o !== me && o.dirty === me.dirty), draw = equal.some(o => o.score === me.score);
+      await say(!equal.length ? `${name} leaves the fewest dirty squares, so the robot chooses ${name}.`
+        : draw ? `Some choices are equally good. The robot takes the first one, ${name}.` : `Some choices leave the same dirt. ${name} keeps the robot closer to dirt, so it chooses ${name}.`, 1.8);
+      // 5. only in explain mode: the four moves on the board
+      if ($('#explain').checked) {
+        m.unmark();
+        r.plan.forEach(([, c], i) => { if (c) m.tag(c, String(i + 1), i % 2 ? '#7b4bd1' : C.blue, r.plan.slice(0, i).some(q => q[1] && same(q[1], c)) ? 1.25 : .72, .46); });
+        await say(`Its plan, if both play their best: the robot does 1 and 3 (blue), ${you()} throw${auto ? 's' : ''} at 2 and 4 (purple). Then ${me.dirty} squares are dirty.`, 0);
+      }
+      m.unmark(); turn('robot', kind === 'clean' ? 'The robot cleans' : 'The robot moves');
+      if (kind === 'clean') { await m.robot.clean(cell); dirt = dirt.filter(c => !same(c, cell)); } else { await m.robot.move(cell, .45); pos = cell; }
+      score(); await stage.wait(.35);
+      if (!auto) {
+        turn('you', 'Your turn'); $('#say').textContent = 'Click a clean square to throw dirt. Try a square that is far from the robot.';
+        for (const c of free()) m.paint(c, '#ffe9a8');
+      }
+      busy = false;
+    };
+    const free = () => [...m.tiles.keys()].map(k => k.split(',').map(Number)).filter(c => !has(dirt, c));
     const drop = async cell => {
-      busy = true; if (cell) { await m.monster.throw(cell); dirt = [...dirt, cell]; }
-      round++; show();
-      if (round > 10) { stage.pick = null; const won = dirt.length < 6; talk(m, won ? 'The office is still quite clean!' : `${dirt.length} dirty squares. The mess maker wins.`, 8); log(`Game over with ${dirt.length} dirty squares.`, true); busy = false; return; }
-      await cleaner();
+      busy = true; m.unmark(); turn('you', auto ? 'The mess maker throws' : 'You throw');
+      if (cell) { await m.monster.throw(cell); dirt = [...dirt, cell]; }
+      score(); await stage.wait(.4);
+      if (round === G.rounds) return finish();
+      round++; score(); await cleaner();
+    };
+    const finish = () => {
+      const won = dirt.length >= G.limit, who = won ? (auto ? 'The mess maker wins' : 'You win!') : 'The robot wins';
+      stage.pick = null; turn(won ? 'you' : 'robot', who); (won ? m.monster : m.robot).cheer(); stage.sound(won ? 'bad' : 'done'); $('#say').textContent = '';
+      sheet(`<h2>${who}</h2><p>${dirt.length} of 9 squares are dirty. ${won ? `The robot had to keep it below ${G.limit}.` : `${auto ? 'The mess maker' : 'You'} needed ${G.limit}.`}</p><p class="small">In this game Minimax checked ${total[0].toLocaleString()} positions. Alpha-Beta checked ${total[1].toLocaleString()} and chose the same moves.</p>`, 'Play again');
     };
     const begin = async computer => {
-      auto = computer; [pos, dirt] = copy(info.game); round = 1; total = [0, 0]; $('#log').innerHTML = '';
-      m.load({ dirt }); m.robot.place(pos); show();
-      stage.pick = computer ? null : c => { if (!busy && round <= 10 && !has(dirt, c)) drop(c).catch(e => { if (e !== STOP) throw e; }); };
+      auto = computer; $('#sheet').hidden = true; $('#next').hidden = true; pos = G.pos; dirt = copy(G.dirt); round = 1; total = [0, 0]; $('#nodes').innerHTML = '';
+      m.unmark(); m.load({ dirt }); m.robot.place(pos); score();
+      stage.pick = computer ? null : c => {
+        if (busy) return;
+        if (has(dirt, c)) { $('#say').textContent = 'That square is already dirty. Choose a clean one.'; return; }
+        drop(c).catch(e => { if (e !== STOP) throw e; });
+      };
       await cleaner();
-      while (auto && round <= 10) { const r = await get('game', { pos, dirt, depth, turn: 'mess' }); await drop(r.move[1]); }
+      while (auto && round <= G.rounds && !$('#turn').textContent.includes('win')) { const r = await get('game', { pos, dirt, depth: 4, turn: 'mess' }); await drop(r.move[1]); }
     };
-    on('#start', () => play(() => begin(false), false)); on('#auto', () => play(() => begin(true)));
-    await begin(false);
+    const start = computer => play(() => begin(computer), computer);
+    const sheet = (html, go) => {
+      $('#sheet').innerHTML = `${html}<div class="row"><button class="go" data-go="play">${go}</button><button class="btn" data-go="explain">Play with explanations</button></div>`;
+      $('#sheet').hidden = false;
+      $('#sheet').onclick = e => { const b = e.target.closest('[data-go]'); if (!b) return; $('#explain').checked = b.dataset.go === 'explain'; start(false); };
+    };
+    on('#start', () => start(false)); on('#auto', () => start(true));
+    on('#many', async () => {
+      $('#many').disabled = true; const r = await ask('many_games').catch(() => null); if (page !== 'game' || !r) return;
+      $('#many').disabled = false;
+      $('#result').innerHTML = `${bars([['Robot that looks 4 moves ahead', r['Smart cleaner, random mess maker'] * 100, C.blue], ['Robot that moves at random', r['Random cleaner, random mess maker'] * 100, C.orange]].map(([n, v, c]) => [n, v, c, Math.round(v) + '% won']))}<p class="small" style="margin-top:10px">The dirt was thrown at random. A perfect mess maker still beats the robot, because the robot often needs one turn to move and one to clean.</p>`;
+    });
+    score(); turn('', 'Ready?');
+    sheet(`<h2>Can you beat the robot?</h2><ol class="steps"><li>You are the purple mess maker. You throw dirt.</li><li>The robot moves one square or cleans.</li><li>After ${G.rounds} rounds, ${G.limit} or more dirty squares and you win.</li></ol>`, 'Play');
   },
 
   // ------------------------------------------------------------ task 6
@@ -515,7 +605,7 @@ function open(name) {
   page = name; stage.clear(); talk(null); stage.setTime(11);
   Object.assign(stage, { top: .8, low: .8 });
   for (const id of ['#hero', '#tags', '#dock']) $(id).innerHTML = '';
-  $('#tip').hidden = $('#bar').hidden = true; $('#panel').oninput = $('#panel').onchange = null;
+  $('#tip').hidden = $('#bar').hidden = $('#sheet').hidden = true; $('#panel').oninput = $('#panel').onchange = null;
   $('main').classList.toggle('home', name === 'home');
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.page === (name === 'forest' ? 'predict' : name)));
   if (location.hash !== '#' + name) history.replaceState(null, '', '#' + name);

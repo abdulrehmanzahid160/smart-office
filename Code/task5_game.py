@@ -2,12 +2,15 @@
 
 They take turns. The cleaner moves or cleans. The mess maker drops
 dirt on a clean square. Fewer dirty squares is better for the cleaner.
+After 6 rounds the mess maker wins if 7 or more squares are dirty.
 """
 import random
 
 N = 3
 CELLS = [(r, c) for r in range(N) for c in range(N)]
 DEPTH = 4                                   # moves to look ahead
+ROUNDS = 6                                  # one round = one move each
+LIMIT = 7                                   # this many dirty squares: mess maker wins
 START = ((1, 1), frozenset({(0, 0), (0, 2), (2, 1)}))   # (cleaner, dirt)
 
 
@@ -105,6 +108,47 @@ def move_scores(state, depth=DEPTH):
             for m in moves(state, True)]
 
 
+def dirty_after(value):
+    """Turn a score back into dirty squares: -42 means 4 dirty squares."""
+    return -value // 10
+
+
+def think(state, depth=DEPTH):
+    """What Alpha-Beta does in the first two moves, so the page can draw it.
+
+    For every cleaner move we list the replies of the mess maker. A reply
+    is skipped when the cleaner already has a better move. "positions" are
+    the nodes visited below that reply. Added up they give the same number
+    as choose().
+    """
+    exact = dict(move_scores(state, depth))
+    alpha, options, total = -999, [], 1
+    for m in moves(state, True):
+        after, beta, replies = play(state, m), 999, []
+        total += 1
+        for reply in moves(after, False):
+            skipped, count = alpha >= beta, [0]
+            if not skipped:
+                beta = min(beta, alphabeta(play(after, reply), depth - 2, True,
+                                           count, alpha, beta))
+            replies.append({"cell": reply[1], "skipped": skipped, "positions": count[0]})
+            total += count[0]
+        alpha = max(alpha, beta)
+        options.append({"move": m, "score": exact[m], "dirty": dirty_after(exact[m]),
+                        "replies": replies})
+    return {"options": options, "total": total}
+
+
+def best_line(state, depth=DEPTH):
+    """The next moves if both players play their best."""
+    line, turn = [], True
+    for left in range(depth, 0, -1):
+        move = choose(state, left, turn)[0]
+        line.append(move)
+        state, turn = play(state, move), not turn
+    return line
+
+
 def move_text(move):
     kind, cell = move
     return kind if cell is None else f"{kind} {cell}"
@@ -148,16 +192,17 @@ def play_match(state, rounds, smart_cleaner, smart_mess, rng):
     return len(state[1])
 
 
-def compare_players(games=20, rounds=10):
-    """Does looking ahead help? Average dirty squares after 10 rounds."""
+def compare_players(games=200):
+    """Does looking ahead help? Share of games that the cleaner wins."""
     result = {}
     for mess in (False, True):
         for cleaner in (False, True):
             rng = random.Random(7)
-            ends = [play_match(random_state(rng), rounds, cleaner, mess, rng)
-                    for _ in range(games)]
+            count = 1 if cleaner and mess else games    # two smart players always repeat
+            wins = sum(play_match(START, ROUNDS, cleaner, mess, rng) < LIMIT
+                       for _ in range(count))
             result[("Smart" if cleaner else "Random") + " cleaner, " +
-                   ("smart" if mess else "random") + " mess maker"] = sum(ends) / games
+                   ("smart" if mess else "random") + " mess maker"] = wins / count
     return result
 
 
@@ -171,6 +216,6 @@ if __name__ == "__main__":
         print("  ", move_text(m), v)
     print("Best move:", move_text(choose(START)[0]))
     print("\n100 random boards, depth 4:", compare_many())
-    print("\nAverage dirty squares after 10 rounds:")
+    print("\nGames won by the cleaner:")
     for name, value in compare_players().items():
-        print(f"  {name}: {value}")
+        print(f"  {name}: {value:.0%}")

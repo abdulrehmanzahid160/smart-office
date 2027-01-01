@@ -469,6 +469,13 @@ export class OfficeModel {
   tag(cell, text, color, y = 1.1, size = .55) {
     const p = pin(text, color, size); p.position.copy(this.at(cell, y)); this.group.add(p); this.marks.push(p); return p;
   }
+  /** A see-through copy of the robot on a square it could move to. */
+  ghost(cell) {
+    const g = this.robot.group.clone(true), from = this.robot.group.position.clone(), to = this.at(cell);
+    g.traverse(o => { if (o.isMesh) { o.material = o.material.clone(); Object.assign(o.material, { transparent: true, opacity: .3, depthWrite: false }); o.castShadow = o.receiveShadow = false; } });
+    g.position.copy(from); this.group.add(g); this.marks.push(g);
+    this.stage.fx(.45, t => g.position.lerpVectors(from, to, t));
+  }
   point(cell) { this.ring.visible = !!cell; if (cell) this.ring.position.copy(this.at(cell, this.walls.has(key(cell)) ? .51 : .03)); }
   /** Little people standing in a room. */
   people(room, count) {
@@ -563,6 +570,7 @@ export class Monster {
     }, t => t);
     this.model.group.remove(mud); this.model.addDirt(cell);
   }
+  cheer() { this.stage.fx(1.2, t => { this.group.rotation.y = -.7 + Math.sin(t * Math.PI) * 6.28; }); }
   idle(time) { this.group.position.y = -.18 + Math.abs(Math.sin(time * 2.2)) * .1; this.group.rotation.z = Math.sin(time * 1.7) * .05; }
 }
 
