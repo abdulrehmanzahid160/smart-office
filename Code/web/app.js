@@ -228,7 +228,7 @@ const pages = {
       else { free(); if (tool === 'Start') office.start = c; else office.points[tool.at(-1)] = c; }
       beep([440]); draw().catch(() => {});
     };
-    on('#rnd', async () => { office = await ask('new_office'); draw(); }); on('#ours', () => { office = copy(info.office); draw(); });
+    on('#rnd', async () => { const made = await ask('new_office'); if (page === 'design') { office = made; draw(); } }); on('#ours', () => { office = copy(info.office); draw(); });
     await draw();
   },
 
